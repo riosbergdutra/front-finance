@@ -1,59 +1,159 @@
-# Finance
+# FinanceFlow — Frontend
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.10.
+Aplicação web do **FinanceFlow**, construída com Angular e TypeScript. Este repositório contém a interface utilizada para acessar os recursos da plataforma e se comunica com o backend por HTTP e WebSocket.
 
-## Development server
+> Repositório do backend: [riosbergdutra/api-finance](https://github.com/riosbergdutra/api-finance)
 
-To start a local development server, run:
+## Visão geral
 
-```bash
-ng serve
-```
+O frontend foi desenvolvido com foco em uma experiência web moderna, responsiva e organizada por funcionalidades.
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+Principais tecnologias e recursos da interface:
 
-## Code scaffolding
+- Angular 21 e TypeScript.
+- Angular Router e formulários reativos.
+- Angular Material e Angular CDK.
+- Gráficos com Chart.js e ng2-charts.
+- Comunicação HTTP com a API.
+- Comunicação em tempo real via WebSocket.
+- Testes automatizados e2e com Playwright.
+- Testes de unidade com o builder de testes do Angular/Vitest.
+- Lint com Angular ESLint.
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+## Stack tecnológica
 
-```bash
-ng generate component component-name
-```
+| Área | Tecnologias |
+|---|---|
+| Framework | Angular 21 |
+| Linguagem | TypeScript 5.9 |
+| Interface | Angular Material, Angular CDK |
+| Gráficos | Chart.js, ng2-charts |
+| Reatividade | RxJS |
+| Testes unitários | Angular Unit Test Builder, Vitest |
+| Testes e2e | Playwright |
+| Qualidade | ESLint, angular-eslint |
+| Build | Angular CLI / @angular/build |
+| Gerenciador de pacotes | npm |
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+## Executar localmente
 
-```bash
-ng generate --help
-```
+### Pré-requisitos
 
-## Building
+- Node.js em versão compatível com Angular 21.
+- npm.
+- Backend FinanceFlow disponível para os fluxos que dependem da API.
 
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
+### 1. Clonar o projeto
 
 ```bash
-ng e2e
+git clone https://github.com/riosbergdutra/front-finance.git
+cd front-finance
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+### 2. Instalar dependências
 
-## Additional Resources
+```bash
+npm ci
+```
 
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+### 3. Iniciar o servidor de desenvolvimento
+
+```bash
+npm start
+```
+
+Abra [http://localhost:4200](http://localhost:4200).
+
+O servidor de desenvolvimento recarrega a aplicação quando os arquivos são alterados.
+
+Por padrão, o ambiente de desenvolvimento aponta para:
+
+- API: `http://localhost:8080`
+- WebSocket: `ws://localhost:8080/ws/notifications`
+
+Esses endereços podem ser ajustados no arquivo `src/app/environments/environment.ts`.
+
+## Configuração de produção
+
+O build de produção utiliza `src/app/environments/environment.prod.ts`. Essa configuração permite fornecer os endereços da API e do WebSocket em tempo de execução por meio de:
+
+```javascript
+window.__FINANCEFLOW_CONFIG__ = {
+  apiUrl: 'https://api.seudominio.com',
+  wsUrl: 'wss://api.seudominio.com/ws/notifications'
+};
+```
+
+Esse objeto deve ser disponibilizado no navegador antes da inicialização da aplicação. Se os valores não forem informados, o frontend utiliza a própria origem para a API e deriva o endereço WebSocket correspondente.
+
+Substitua os domínios de exemplo pelos endereços reais do seu ambiente. Configure também CORS, HTTPS, cookies e autenticação de forma compatível no backend.
+
+## Scripts disponíveis
+
+| Comando | Descrição |
+|---|---|
+| `npm start` | Inicia o servidor Angular local |
+| `npm run build` | Gera o build padrão |
+| `npm run build:prod` | Gera o build de produção |
+| `npm test -- --watch=false` | Executa os testes unitários sem modo watch |
+| `npm run test:coverage` | Executa testes com cobertura |
+| `npm run e2e` | Executa os testes end-to-end com Playwright |
+| `npm run e2e:ui` | Abre a interface de execução do Playwright |
+| `npm run lint` | Executa o lint configurado no Angular |
+
+### Build de produção
+
+```bash
+npm run build:prod
+```
+
+Os artefatos compilados são gerados no diretório `dist/`.
+
+### Testes unitários
+
+```bash
+npm test -- --watch=false
+```
+
+### Testes end-to-end
+
+```bash
+npx playwright install
+npm run e2e
+```
+
+O Playwright está configurado para executar os projetos Chromium Desktop e Mobile Chrome. A configuração inicia o servidor Angular automaticamente quando necessário.
+
+### Lint
+
+```bash
+npm run lint
+```
+
+## Integração com o backend
+
+O frontend e o backend são mantidos em repositórios independentes:
+
+- Frontend: [front-finance](https://github.com/riosbergdutra/front-finance)
+- Backend: [api-finance](https://github.com/riosbergdutra/api-finance)
+
+O backend concentra autenticação, autorização, regras de negócio, persistência e integrações. O frontend consome os endpoints HTTP e o canal WebSocket disponibilizados pela API.
+
+Para executar a aplicação completa localmente, inicie também os serviços necessários do backend seguindo as instruções do [README do backend](https://github.com/riosbergdutra/api-finance#readme).
+
+## Organização do código
+
+O código da aplicação está em `src/`. As funcionalidades de interface ficam organizadas em `src/app/`; ambientes e configurações de build ficam nos arquivos de configuração do Angular. Os testes e2e ficam em `e2e/`.
+
+## Boas práticas
+
+- Prefira `npm ci` para instalações reproduzíveis em CI.
+- Não versione credenciais, tokens ou configurações privadas.
+- Mantenha os endereços de API e WebSocket específicos por ambiente.
+- Utilize HTTPS e WSS em produção.
+- Execute build, testes e lint antes de publicar alterações.
+- Mantenha frontend e backend compatíveis quanto a contratos, autenticação e CORS.
+
+---
+
+Desenvolvido como parte do **FinanceFlow**.
