@@ -1,75 +1,147 @@
+import { inject } from '@angular/core';
 import {
+  HttpErrorResponse,
+  HttpEvent,
   HttpInterceptorFn,
   HttpRequest,
-  HttpHandlerFn,
-  HttpErrorResponse,
+  HttpResponse,
 } from '@angular/common/http';
-import { inject } from '@angular/core';
-import { catchError, switchMap, throwError, filter, take } from 'rxjs';
-import { AuthService } from '../services/auth';
+import { Router } from '@angular/router';
+import {
+  Observable,
+  catchError,
+  filter,
+  finalize,
+  map,
+  shareReplay,
+  switchMap,
+  take,
+  throwError,
+} from 'rxjs';
+import { environment } from '../../environments/environment';
+
+const API_URL = environment.apiUrl.replace(/\/+$/, '');
+const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS', 'TRACE'];
+
+interface CsrfResponse {
+  token: string;
+}
+
+let refreshInFlight: Observable<void> | null = null;
 
 /**
- * CORREÇÕES:
- *
- * 1. BUG CRÍTICO: `if (auth.isRefreshing$)` era sempre true porque isRefreshing$
- *    é um Observable (objeto truthy), não um boolean.
- *    Corrigido: usando auth.getIsRefreshing() que expõe o valor atual do BehaviorSubject.
- *
- * 2. Quando já está em refresh, a lógica de espera agora funciona corretamente:
- *    aguarda o BehaviorSubject emitir false (refresh completo) e então reexecuta
- *    a request original com o novo token.
- *
- * PATCH NECESSÁRIO EM auth.ts:
- *   Adicione este método público ao AuthService:
- *
- *   getIsRefreshing(): boolean {
- *     return this.refreshing$.getValue();
- *   }
+ * Reads a CSRF token directly from the downstream handler. Calling next()
+ * here avoids re-entering this interceptor for the CSRF and refresh requests.
  */
-export const authInterceptor: HttpInterceptorFn = (
-  req: HttpRequest<unknown>,
-  next: HttpHandlerFn
-) => {
-  const auth = inject(AuthService);
+const getCsrfToken = (next: Parameters<HttpInterceptorFn>[1]): Observable<string> =>
+  next(new HttpRequest<null>(
+    'GET',
+    `${API_URL}/auth/csrf`,
+    { withCredentials: true },
+  )).pipe(
+    filter((event): event is HttpResponse<CsrfResponse> => event instanceof HttpResponse),
+    take(1),
+    map((response) => {
+      const token = response.body?.token;
+      if (!token) {
+        throw new Error('Não foi possível obter o token de proteção CSRF.');
+      }
+      return token;
+    }),
+  );
 
-  const publicRoutes = ['/auth/login', '/auth/callback', '/auth/refresh'];
-  if (publicRoutes.some((r) => req.url.includes(r))) {
+/**
+ * Shares one refresh request across concurrent 401 responses. OAuth tokens
+ * remain exclusively on the backend; only the HttpOnly session cookie is sent.
+ */
+const refreshSession = (
+  next: Parameters<HttpInterceptorFn>[1],
+  router: Router,
+): Observable<void> => {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = getCsrfToken(next).pipe(
+    switchMap((token) => next(new HttpRequest<Record<string, never>>(
+      'POST',
+      `${API_URL}/auth/refresh`,
+      {},
+      { withCredentials: true },
+    ).clone({
+      setHeaders: { 'X-XSRF-TOKEN': token },
+    }))),
+    filter((event) => event instanceof HttpResponse),
+    take(1),
+    map(() => undefined),
+    catchError((error: unknown) => {
+      if (error instanceof HttpErrorResponse && error.status === 401) {
+        void router.navigate(['/login']);
+      }
+      return throwError(() => error);
+    }),
+    finalize(() => {
+      refreshInFlight = null;
+    }),
+    shareReplay({ bufferSize: 1, refCount: false }),
+  );
+
+  return refreshInFlight;
+};
+
+/**
+ * Sends the HttpOnly session cookie, adds CSRF protection to unsafe requests,
+ * and performs one shared BFF refresh after a protected API request returns
+ * 401. The original request is retried at most once.
+ */
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const isApiRequest = req.url === API_URL || req.url.startsWith(`${API_URL}/`);
+  if (!isApiRequest) {
     return next(req);
   }
 
-  const token = auth.getToken();
-  const authReq = token ? addToken(req, token) : req;
+  const credentialed = req.clone({ withCredentials: true });
+  const isAuthEndpoint = req.url === `${API_URL}/auth`
+    || req.url.startsWith(`${API_URL}/auth/`);
 
-  return next(authReq).pipe(
-    catchError((error: HttpErrorResponse) => {
-      if (error.status !== 401) return throwError(() => error);
+  const sendRequest = (): Observable<HttpEvent<unknown>> => {
+    if (SAFE_METHODS.includes(req.method.toUpperCase())) {
+      return next(credentialed);
+    }
 
-      // FIX: verifica o valor atual do BehaviorSubject, não o Observable em si
-      if (auth.getIsRefreshing()) {
-        return auth.isRefreshing$.pipe(
-          filter((refreshing) => !refreshing),
-          take(1),
-          switchMap(() => {
-            const newToken = auth.getToken();
-            return next(newToken ? addToken(req, newToken) : req);
-          })
-        );
+    return getCsrfToken(next).pipe(
+      switchMap((token) => next(credentialed.clone({
+        setHeaders: { 'X-XSRF-TOKEN': token },
+      }))),
+    );
+  };
+
+  if (isAuthEndpoint) {
+    return sendRequest();
+  }
+
+  const router = inject(Router);
+
+  return sendRequest().pipe(
+    catchError((error: unknown) => {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 401) {
+        return throwError(() => error);
       }
 
-      return auth.refresh().pipe(
-        switchMap((res) => next(addToken(req, res.access_token))),
-        catchError((refreshError) => throwError(() => refreshError))
+      return refreshSession(next, router).pipe(
+        switchMap(() => {
+          if (SAFE_METHODS.includes(req.method.toUpperCase())) {
+            return next(credentialed);
+          }
+
+          // Fetch a fresh CSRF token before replaying an unsafe request.
+          return getCsrfToken(next).pipe(
+            switchMap((token) => next(credentialed.clone({
+              setHeaders: { 'X-XSRF-TOKEN': token },
+            }))),
+          );
+        }),
       );
-    })
+    }),
   );
 };
-
-function addToken(
-  req: HttpRequest<unknown>,
-  token: string
-): HttpRequest<unknown> {
-  return req.clone({
-    setHeaders: { Authorization: `Bearer ${token}` },
-    withCredentials: true,
-  });
-}

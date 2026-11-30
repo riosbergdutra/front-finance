@@ -1,6 +1,7 @@
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import {
   HttpClient,
+  HttpErrorResponse,
   provideHttpClient,
   withInterceptors,
 } from '@angular/common/http';
@@ -8,15 +9,15 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
+import { vi } from 'vitest';
 
 import { authInterceptor } from '../../../app/core/interceptors/auth-interceptor';
-import { AuthService } from '../../../app/core/services/auth';
 
-describe('authInterceptor', () => {
+describe('authInterceptor (BFF session)', () => {
   let http: HttpClient;
   let httpMock: HttpTestingController;
-  let auth: AuthService;
+  let router: Router;
 
   const API = 'http://localhost:8080';
 
@@ -28,114 +29,161 @@ describe('authInterceptor', () => {
         provideHttpClientTesting(),
       ],
     });
-
-    http     = TestBed.inject(HttpClient);
+    http = TestBed.inject(HttpClient);
     httpMock = TestBed.inject(HttpTestingController);
-    auth     = TestBed.inject(AuthService);
+    router = TestBed.inject(Router);
+    vi.spyOn(router, 'navigate').mockResolvedValue(true);
   });
 
   afterEach(() => httpMock.verify());
 
-  // ── Rotas públicas ───────────────────────────────────────────────────────
-
-  it('não adiciona token em rotas públicas (/auth/callback)', fakeAsync(() => {
-    http.post(`${API}/auth/callback`, {}).subscribe();
-
-    const req = httpMock.expectOne(`${API}/auth/callback`);
-    expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush({ access_token: 'x' });
-    tick();
-  }));
-
-  it('não adiciona token em /auth/refresh', fakeAsync(() => {
-    http.post(`${API}/auth/refresh`, {}).subscribe();
-
-    const req = httpMock.expectOne(`${API}/auth/refresh`);
-    expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush({ access_token: 'x' });
-    tick();
-  }));
-
-  // ── Requests autenticadas ────────────────────────────────────────────────
-
-  it('adiciona Bearer token quando há token em memória', fakeAsync(() => {
-    auth.setToken('meu-token');
+  it('envia cookies de sessão em requests GET sem expor Bearer token', () => {
     http.get(`${API}/accounts`).subscribe();
-
     const req = httpMock.expectOne(`${API}/accounts`);
-    expect(req.request.headers.get('Authorization')).toBe('Bearer meu-token');
+    expect(req.request.withCredentials).toBe(true);
+    expect(req.request.headers.has('Authorization')).toBe(false);
     req.flush([]);
-    tick();
-  }));
+  });
 
-  it('envia withCredentials: true para transportar o cookie SESSION_ID', fakeAsync(() => {
-    auth.setToken('meu-token');
-    http.get(`${API}/accounts`).subscribe();
+  it('obtém CSRF e envia o header em requests POST', () => {
+    http.post(`${API}/transactions`, { amount: 10 }).subscribe();
 
-    const req = httpMock.expectOne(`${API}/accounts`);
-    expect(req.request.withCredentials).toBeTrue();
-    req.flush([]);
-    tick();
-  }));
+    const csrf = httpMock.expectOne(`${API}/auth/csrf`);
+    expect(csrf.request.method).toBe('GET');
+    expect(csrf.request.withCredentials).toBe(true);
+    csrf.flush({ token: 'csrf-test-token' });
 
-  it('não adiciona Authorization quando não há token', fakeAsync(() => {
-    http.get(`${API}/accounts`).subscribe({ error: () => {} });
+    const request = httpMock.expectOne(`${API}/transactions`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.withCredentials).toBe(true);
+    expect(request.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-test-token');
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    request.flush({ id: 'tx-1' });
+  });
 
-    const req = httpMock.expectOne(`${API}/accounts`);
-    expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush({}, { status: 401, statusText: 'Unauthorized' });
-    tick();
-
-    // Após 401 sem token, tenta refresh
-    httpMock.expectOne(`${API}/auth/refresh`).flush(
-      {}, { status: 401, statusText: 'Unauthorized' }
-    );
-    tick();
-  }));
-
-  // ── Refresh automático em 401 ────────────────────────────────────────────
-
-  it('faz refresh e reexecuta a request em 401', fakeAsync(() => {
-    auth.setToken('token-expirado');
+  it('renova a sessão após 401 e repete uma requisição GET uma única vez', () => {
     let result: unknown;
+    http.get(`${API}/accounts`).subscribe((value) => result = value);
 
-    http.get(`${API}/transactions`).subscribe((r) => (result = r));
+    httpMock.expectOne(`${API}/accounts`).flush(
+      {},
+      { status: 401, statusText: 'Unauthorized' },
+    );
 
-    // Primeira tentativa → 401
-    const first = httpMock.expectOne(`${API}/transactions`);
-    first.flush({}, { status: 401, statusText: 'Unauthorized' });
-    tick();
+    const refreshCsrf = httpMock.expectOne(`${API}/auth/csrf`);
+    refreshCsrf.flush({ token: 'csrf-refresh-token' });
 
-    // Interceptor faz refresh
     const refresh = httpMock.expectOne(`${API}/auth/refresh`);
-    refresh.flush({ access_token: 'novo-token' });
-    tick();
+    expect(refresh.request.method).toBe('POST');
+    expect(refresh.request.withCredentials).toBe(true);
+    expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-refresh-token');
+    refresh.flush(null);
 
-    // Reexecuta com novo token
-    const retry = httpMock.expectOne(`${API}/transactions`);
-    expect(retry.request.headers.get('Authorization')).toBe('Bearer novo-token');
-    retry.flush([{ id: '1' }]);
-    tick();
+    const retry = httpMock.expectOne(`${API}/accounts`);
+    expect(retry.request.method).toBe('GET');
+    expect(retry.request.withCredentials).toBe(true);
+    retry.flush([{ id: 'account-1' }]);
 
-    expect(result).toEqual([{ id: '1' }]);
-  }));
+    expect(result).toEqual([{ id: 'account-1' }]);
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
 
-  it('propaga o erro se o refresh também falhar', fakeAsync(() => {
-    auth.setToken('token-expirado');
-    let errorCaptured = false;
+  it('renova antes de repetir POST e obtém um novo token CSRF', () => {
+    let result: unknown;
+    http.post(`${API}/transactions`, { amount: 10 }).subscribe((value) => result = value);
 
-    http.get(`${API}/transactions`).subscribe({ error: () => (errorCaptured = true) });
-
+    httpMock.expectOne(`${API}/auth/csrf`).flush({ token: 'csrf-before-token' });
     httpMock.expectOne(`${API}/transactions`).flush(
-      {}, { status: 401, statusText: 'Unauthorized' }
+      {},
+      { status: 401, statusText: 'Unauthorized' },
     );
-    tick();
 
+    httpMock.expectOne(`${API}/auth/csrf`).flush({ token: 'csrf-refresh-token' });
+    const refresh = httpMock.expectOne(`${API}/auth/refresh`);
+    expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-refresh-token');
+    refresh.flush(null);
+
+    httpMock.expectOne(`${API}/auth/csrf`).flush({ token: 'csrf-retry-token' });
+    const retry = httpMock.expectOne(`${API}/transactions`);
+    expect(retry.request.method).toBe('POST');
+    expect(retry.request.withCredentials).toBe(true);
+    expect(retry.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-retry-token');
+    retry.flush({ id: 'tx-1' });
+
+    expect(result).toEqual({ id: 'tx-1' });
+  });
+
+  it('compartilha um único refresh entre requests concorrentes', () => {
+    const first: unknown[] = [];
+    const second: unknown[] = [];
+    http.get(`${API}/accounts`).subscribe((value) => first.push(value));
+    http.get(`${API}/transactions`).subscribe((value) => second.push(value));
+
+    httpMock.expectOne(`${API}/accounts`).flush(
+      {},
+      { status: 401, statusText: 'Unauthorized' },
+    );
+    httpMock.expectOne(`${API}/transactions`).flush(
+      {},
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    httpMock.expectOne(`${API}/auth/csrf`).flush({ token: 'csrf-refresh-token' });
+    httpMock.expectOne(`${API}/auth/refresh`).flush(null);
+
+    httpMock.expectOne(`${API}/accounts`).flush([{ id: 'account-1' }]);
+    httpMock.expectOne(`${API}/transactions`).flush([{ id: 'tx-1' }]);
+
+    expect(first).toEqual([[{ id: 'account-1' }]]);
+    expect(second).toEqual([[{ id: 'tx-1' }]]);
+  });
+
+  it('não tenta refresh quando o próprio endpoint de autenticação retorna 401', () => {
+    let error: unknown;
+    http.get(`${API}/auth/session`).subscribe({ error: (value) => error = value });
+
+    httpMock.expectOne(`${API}/auth/session`).flush(
+      {},
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    expect(error).toBeInstanceOf(HttpErrorResponse);
+    httpMock.expectNone(`${API}/auth/refresh`);
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('redireciona ao login quando o refresh retorna 401', () => {
+    let error: unknown;
+    http.get(`${API}/accounts`).subscribe({ error: (value) => error = value });
+
+    httpMock.expectOne(`${API}/accounts`).flush(
+      {},
+      { status: 401, statusText: 'Unauthorized' },
+    );
+    httpMock.expectOne(`${API}/auth/csrf`).flush({ token: 'csrf-refresh-token' });
     httpMock.expectOne(`${API}/auth/refresh`).flush(
-      {}, { status: 401, statusText: 'Unauthorized' }
+      {},
+      { status: 401, statusText: 'Unauthorized' },
     );
-    tick();
 
-    expect(errorCaptured).toBeTrue();
-  }));
+    expect(error).toBeInstanceOf(HttpErrorResponse);
+    expect(router.navigate).toHaveBeenCalledWith(['/login']);
+    httpMock.expectNone(`${API}/accounts`);
+  });
+
+  it('não envia cookies para hosts que apenas começam com a URL da API', () => {
+    http.get('http://localhost:8080.attacker.example/resource').subscribe();
+    const req = httpMock.expectOne('http://localhost:8080.attacker.example/resource');
+    expect(req.request.withCredentials).toBe(false);
+    expect(req.request.headers.has('Authorization')).toBe(false);
+    req.flush({});
+  });
+
+  it('não altera requests para origens fora da API', () => {
+    http.get('https://example.com/resource').subscribe();
+    const req = httpMock.expectOne('https://example.com/resource');
+    expect(req.request.withCredentials).toBe(false);
+    expect(req.request.headers.has('Authorization')).toBe(false);
+    req.flush({});
+  });
 });

@@ -1,5 +1,5 @@
 import { CommonModule, CurrencyPipe, DatePipe } from "@angular/common";
-import { Component, OnInit, signal, NgZone } from '@angular/core';
+import { Component, OnInit, signal, inject } from "@angular/core";
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from "@angular/forms";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
@@ -7,10 +7,11 @@ import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { MatSelectModule } from "@angular/material/select";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { MatPaginatorModule, PageEvent } from "@angular/material/paginator";
-import { AccountResponse, CategoryResponse, TransactionResponse } from "../../core/models";
+import { AccountResponse, CategoryResponse, TransactionResponse, TransactionType } from "../../core/models";
 import { TransactionService } from "../../core/services/transaction";
 import { AccountService } from "../../core/services/account";
 import { CategoryService } from "../../core/services/category";
+import { toLocalDateInputValue } from "../../core/utils/date";
 
 @Component({
   selector: 'app-transactions',
@@ -47,30 +48,19 @@ export class TransactionsComponent implements OnInit {
 
   currentPage = 0;
 
-  filterDe =
-    new Date(
-      new Date().getFullYear(),
-      new Date().getMonth(),
-      1
-    )
-      .toISOString()
-      .split('T')[0];
+  filterDe = toLocalDateInputValue(
+    new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  );
 
-  filterAte =
-    new Date()
-      .toISOString()
-      .split('T')[0];
+  filterAte = toLocalDateInputValue(new Date());
 
   form!: FormGroup;
 
-  constructor(
-    private txService: TransactionService,
-    private accountService: AccountService,
-    private categoryService: CategoryService,
-    private fb: FormBuilder,
-    private snack: MatSnackBar,
-    private zone: NgZone
-  ) {}
+    private readonly txService = inject(TransactionService);
+  private readonly accountService = inject(AccountService);
+  private readonly categoryService = inject(CategoryService);
+  private readonly fb = inject(FormBuilder);
+  private readonly snack = inject(MatSnackBar);
 
   // Initialize form after fb is available
   ngOnInit(): void {
@@ -82,7 +72,7 @@ export class TransactionsComponent implements OnInit {
         [Validators.required, Validators.min(0.01)]
       ],
       data: [
-        new Date().toISOString().split('T')[0],
+        toLocalDateInputValue(new Date()),
         Validators.required
       ],
       categoryId: [null as string | null],
@@ -91,24 +81,40 @@ export class TransactionsComponent implements OnInit {
 
     this.load();
 
-    this.accountService.list()
-      .subscribe((a) => this.zone.run(() => this.accounts.set(a)));
+    this.accountService
+      .list()
+      .subscribe((a) => this.accounts.set(a));
 
-    this.categoryService.list()
-      .subscribe((c) => this.zone.run(() => this.categories.set(c)));
+    this.categoryService
+      .list()
+      .subscribe((c) => this.categories.set(c));
   }
 
   load(): void {
+
     this.loading.set(true);
 
-    this.txService.list(this.filterDe, this.filterAte, this.currentPage)
+    this.txService
+      .list(
+        this.filterDe,
+        this.filterAte,
+        this.currentPage
+      )
       .subscribe({
-        next: (page) => this.zone.run(() => {
+        next: (page) => {
+
           this.transactions.set(page.content);
-          this.totalElements.set(page.totalElements);
+
+          this.totalElements.set(
+            page.totalElements
+          );
+
           this.loading.set(false);
-        }),
-        error: () => this.zone.run(() => this.loading.set(false)),
+        },
+
+        error: () => {
+          this.loading.set(false);
+        }
       });
   }
 
@@ -136,7 +142,7 @@ export class TransactionsComponent implements OnInit {
     const value = this.form.value;
 
     this.txService.create({
-      tipo: value.tipo as any,
+      tipo: value.tipo as TransactionType,
       accountId: value.accountId!,
       valor: value.valor!,
       data: value.data!,

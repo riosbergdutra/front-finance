@@ -1,57 +1,38 @@
-import { Component, OnInit } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
-import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { AuthService } from '../../../core/services/auth';
-import { environment } from '../../../environments/environment';
 
 @Component({
   selector: 'app-callback',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './callback.html',
   styleUrl: './callback.css',
 })
 export class CallbackComponent implements OnInit {
-  error: string | null = null;
-  loading = true;
+  readonly error = signal<string | null>(null);
 
-  constructor(
-    private route: ActivatedRoute,
-    private router: Router,
-    private auth: AuthService,
-    private http: HttpClient
-  ) {}
+  private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
 
   ngOnInit(): void {
-    this.route.queryParams.subscribe({
-      next: (params) => {
-        const code = params['code'];
-        if (!code) {
-          this.error = 'Código de autorização não encontrado.';
-          this.loading = false;
-          return;
+    // O BFF concluiu o code exchange e criou o cookie HttpOnly.
+    // O frontend apenas confirma a sessão; nenhum token OAuth é recebido.
+    this.auth.checkSession().subscribe({
+      next: (session) => {
+        if (session.authenticated) {
+          void this.router.navigate(['/app/dashboard'], { replaceUrl: true });
+        } else {
+          this.goLogin();
         }
-        this.http
-          .post<{ access_token: string }>(`${environment.apiUrl}/auth/callback?code=${code}`, {}, { withCredentials: true })
-          .subscribe({
-            next: (res) => {
-              if (res?.access_token) {
-                this.auth.setToken(res.access_token);
-                this.router.navigate(['/app/dashboard'], { replaceUrl: true });
-              } else {
-                this.error = 'Token inválido retornado pelo servidor.';
-                this.loading = false;
-              }
-            },
-            error: () => {
-              this.error = 'Falha na autenticação. Tente novamente.';
-              this.loading = false;
-            },
-          });
+      },
+      error: () => {
+        // Signals notificam o Angular mesmo em execução zoneless.
+        this.error.set('Falha na autenticação. Tente novamente.');
       },
     });
   }
 
-  goLogin(): void { this.router.navigate(['/login']); }
+  goLogin(): void {
+    void this.router.navigate(['/login']);
+  }
 }

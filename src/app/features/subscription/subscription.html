@@ -1,13 +1,20 @@
 <div class="page-enter">
   <div class="page-header">
     <h2>Plano e Assinatura</h2>
-    <span class="text-secondary">Gerencie sua assinatura FinanceFlow</span>
+    <span class="text-secondary">Gerencie seu plano FinanceFlow</span>
   </div>
 
-  <div class="loading-center" *ngIf="loading()"><div class="spinner"></div></div>
+  <div class="demo-disclosure" role="note" aria-live="polite">
+    <strong>Ambiente demonstrativo:</strong> o plano PRO e o fluxo de assinatura estão em simulação.
+    Nenhum pagamento ou cobrança real será realizado. Não informe dados reais de cartão.
+  </div>
 
-  <ng-container *ngIf="!loading() && plan()">
-    <!-- Status do plano -->
+  @if (loading()) {
+<div class="loading-center" ><div class="spinner"></div></div>
+}
+
+  @if (!loading() && plan()) {
+<ng-container >
     <div class="plan-status-card" [class.pro]="plan()!.isPro">
       <div class="plan-status-left">
         <div class="plan-badge-icon">
@@ -16,12 +23,16 @@
         <div>
           <div class="plan-name">Plano {{ plan()!.plano }}</div>
           <div class="plan-status text-secondary">
-            <ng-container *ngIf="plan()!.isPro">
+            @if (plan()!.isPro) {
+<ng-container >
               {{ diasLabel() }} · Vence em {{ plan()!.fimPeriodo | date:'dd/MM/yyyy' }}
             </ng-container>
-            <ng-container *ngIf="!plan()!.isPro">
+}
+            @if (!plan()!.isPro) {
+<ng-container >
               Gratuito — sem data de expiração
             </ng-container>
+}
           </div>
         </div>
       </div>
@@ -30,7 +41,6 @@
       </span>
     </div>
 
-    <!-- Limites atuais -->
     <div class="section-title">Limites do plano atual</div>
     <div class="limits-grid">
       <div class="limit-card">
@@ -47,57 +57,67 @@
         <div class="limit-icon"><span class="material-icons-round">download</span></div>
         <div class="limit-label">Exportar Excel/PDF</div>
         <div class="limit-value">
-          <span *ngIf="plan()!.isPro" class="badge badge-green">Disponível</span>
-          <span *ngIf="!plan()!.isPro" class="badge badge-red">PRO</span>
+          @if (plan()!.isPro) {
+<span  class="badge badge-green">Disponível</span>
+}
+          @if (!plan()!.isPro) {
+<span  class="badge badge-red">PRO</span>
+}
         </div>
       </div>
       <div class="limit-card" [class.locked]="!plan()!.isPro">
         <div class="limit-icon"><span class="material-icons-round">sync_alt</span></div>
         <div class="limit-label">Open Finance</div>
         <div class="limit-value">
-          <span *ngIf="plan()!.isPro" class="badge badge-green">Disponível</span>
-          <span *ngIf="!plan()!.isPro" class="badge badge-red">PRO</span>
+          @if (plan()!.isPro) {
+<span  class="badge badge-green">Disponível</span>
+}
+          @if (!plan()!.isPro) {
+<span  class="badge badge-red">PRO</span>
+}
         </div>
       </div>
     </div>
 
-    <!-- Upgrade (FREE) -->
-    <div class="upgrade-card" *ngIf="!plan()!.isPro">
+    @if (!plan()!.isPro) {
+<div class="upgrade-card" >
       <div class="upgrade-left">
         <div class="upgrade-title">
           <span class="material-icons-round">rocket_launch</span>
-          Faça upgrade para o PRO
+          Conheça o PRO demonstrativo
         </div>
-        <p class="upgrade-desc">Contas ilimitadas, transações ilimitadas, exportação e Open Finance por R$ 19,90/mês.</p>
+        <p class="upgrade-desc">
+          Este ambiente permite demonstrar a experiência PRO. Não existe contratação comercial ativa,
+          preço vigente ou cobrança real nesta versão.
+        </p>
         <ul class="upgrade-features">
-          <li><span class="material-icons-round">check</span> Contas e transações ilimitadas</li>
+          <li><span class="material-icons-round">check</span> Contas e transações ilimitadas (demonstração)</li>
           <li><span class="material-icons-round">check</span> Exportar relatórios em Excel e PDF</li>
-          <li><span class="material-icons-round">check</span> Importar transações via Open Finance</li>
-          <li><span class="material-icons-round">check</span> Suporte prioritário</li>
+          <li><span class="material-icons-round">check</span> Recursos PRO sujeitos à disponibilidade do ambiente</li>
         </ul>
       </div>
       <div class="upgrade-right">
-        <div class="upgrade-price">R$ 30<span>/mês</span></div>
-        <button class="btn-upgrade" (click)="upgrade()" [disabled]="upgrading()">
-          <span class="spinner-sm" *ngIf="upgrading()"></span>
-          <span class="material-icons-round" *ngIf="!upgrading()">workspace_premium</span>
-          {{ upgrading() ? 'Aguarde...' : 'Assinar PRO' }}
+        <div class="upgrade-price">PRO <span>demonstrativo</span></div>
+        <button class="btn-upgrade" type="button" (click)="upgrade()">
+          <span class="material-icons-round">info</span>
+          Sobre a simulação
         </button>
-        <p class="upgrade-note">Cancele quando quiser</p>
+        <p class="upgrade-note">Checkout temporariamente desativado</p>
       </div>
     </div>
+}
 
-    <!-- Exportação (PRO) -->
-    <div class="export-card" *ngIf="plan()!.isPro">
+    @if (plan()!.isPro) {
+<div class="export-card" >
       <div class="section-title" style="margin-bottom:16px">Exportar relatório</div>
       <div class="export-row">
         <div class="filter-field">
-          <label>De</label>
-          <input type="date" [(ngModel)]="exportDe" class="date-input" />
+          <label for="date-from">De</label>
+          <input id="date-from" type="date" [(ngModel)]="exportDe" class="date-input" />
         </div>
         <div class="filter-field">
-          <label>Até</label>
-          <input type="date" [(ngModel)]="exportAte" class="date-input" />
+          <label for="date-to">Até</label>
+          <input id="date-to" type="date" [(ngModel)]="exportAte" class="date-input" />
         </div>
         <button class="btn-export" (click)="exportExcel()">
           <span class="material-icons-round">table_chart</span> Excel
@@ -107,5 +127,7 @@
         </button>
       </div>
     </div>
+}
   </ng-container>
+}
 </div>
